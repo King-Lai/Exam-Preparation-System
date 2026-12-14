@@ -1,16 +1,36 @@
 import { z } from 'zod'
-import { bankSchema, letters, parseJson, type Bank, type Question } from './bank'
+import {
+  bankSchema,
+  letters,
+  parseJson,
+  isCorrect,
+  selfCheck,
+  isTyped,
+  type Bank,
+  type Question,
+} from './bank'
+import { courses } from './gd'
 import { builtins } from './questions'
 
-export const modes = ['顺序练习', '随机练习', '错题重练', '收藏练习', '重新练习', '模拟考试'] as const
+export const modes = [
+  '顺序练习',
+  '随机练习',
+  '错题重练',
+  '收藏练习',
+  '重新练习',
+  '模拟考试',
+  '历年考题',
+  '到期复习',
+  '今日练习',
+  '题册选练',
+] as const
 export type Mode = (typeof modes)[number]
 const timestamp = z.number().int().min(0).max(8640000000000000)
 const entry = z.object({
   index: z.number().int().min(0),
-  pick: z
-    .string()
-    .max(8)
-    .regex(/^[A-H]*$/),
+  pick: z.string().max(6000),
+  rating: z.boolean().optional(),
+  revealed: z.boolean().optional(),
   submittedAt: timestamp.nullable(),
   marked: z.boolean(),
 })
@@ -47,7 +67,14 @@ export type Entry = z.infer<typeof entry>
 export type Round = z.infer<typeof round>
 export type Data = z.infer<typeof dataSchema>
 export const keyOf = (bankId: string, index: number) => bankId + ':' + index
-export const allBanks = (d: Data) => [...builtins, ...d.banks]
+export const allBanks = (d: Data) => [...courses, ...builtins, ...d.banks]
+export const studyBanks = (d: Data) => [
+  ...courses,
+  ...d.banks,
+  ...(builtins.some((b) => d.practice.bankId === b.id || d.history.some((r) => r.bankId === b.id))
+    ? builtins
+    : []),
+]
 export const getBank = (d: Data, id: string) => allBanks(d).find((b) => b.id === id)!
 export const isExam = (r: Round) => r.mode === '模拟考试'
 export const deadline = (r: Round) => r.started + r.duration
@@ -128,6 +155,7 @@ export function freshData(bank = builtins[0]): Data {
 }
 
 export function pick(q: Question, previous: string, letter: string) {
+  if (isTyped(q)) return previous
   if (letter.length !== 1 || !letters.slice(0, q.options.length).includes(letter)) return previous
   if (q.type !== '多选题') return previous === letter ? '' : letter
   return previous.includes(letter) ? previous.replace(letter, '') : [...previous, letter].sort().join('')
@@ -140,14 +168,14 @@ export function editCurrent(r: Round, update: (entry: Entry) => Entry): Round {
   }
 }
 export function submitPractice(r: Round, at = Date.now()) {
-  if (isExam(r) || !r.entries[r.current].pick) return r
+  if (isExam(r) || !r.entries[r.current].pick.trim()) return r
   return editCurrent(r, (item) => ({ ...item, submittedAt: at }))
 }
 
 export type Status = 'right' | 'wrong' | 'blank' | 'draft' | 'done'
 export function statusOf(item: Entry, q: Question, exam: boolean): Status {
-  if (item.submittedAt !== null) return item.pick === q.answer ? 'right' : 'wrong'
-  return item.pick ? (exam ? 'done' : 'draft') : 'blank'
+  if (item.submittedAt !== null) return isCorrect(item, q) ? 'right' : 'wrong'
+  return item.pick.trim() ? (exam ? 'done' : 'draft') : 'blank'
 }
 
 export function summary(r: Round, bank: Bank) {
@@ -181,9 +209,9 @@ export function finishRound(r: Round, now = Date.now()): Round {
     elapsed: exam ? Math.max(0, finished - r.started) : r.elapsed,
     entries: r.entries.map((e) =>
       exam
-        ? { ...e, submittedAt: e.pick ? finished : null }
+        ? { ...e, pick: e.pick.trim(), submittedAt: e.pick.trim() ? finished : null }
         : e.submittedAt === null
-          ? { ...e, pick: '' }
+          ? { ...e, pick: '', revealed: undefined }
           : e,
     ),
   }
@@ -208,6 +236,7 @@ export function closePractice(d: Data, now = Date.now()): Data {
 }
 
 export interface Attempt {
+  rating?: boolean
   bankId: string
   index: number
   at: number
@@ -227,9 +256,9 @@ export function activity(d: Data) {
     for (const item of r.entries) {
       if (item.submittedAt === null) continue
       const at = item.submittedAt
-      const correct = item.pick === bank.questions[item.index].answer
+      const correct = isCorrect(item, bank.questions[item.index])
       const key = keyOf(r.bankId, item.index)
-      const event = { bankId: r.bankId, index: item.index, at, correct, pick: item.pick }
+      const event = { bankId: r.bankId, index: item.index, at, correct, pick: item.pick, rating: item.rating }
       attempts.push(event)
       const date = today(at)
       byDay.set(date, (byDay.get(date) ?? 0) + 1)
@@ -258,9 +287,15 @@ function validateRound(r: Round, bank: Bank | undefined) {
   if (r.finished !== null && r.finished < r.started) return false
   return r.entries.every((e) => {
     const q = bank.questions[e.index]
-    if (!q || e.pick !== [...new Set(e.pick)].sort().join('')) return false
-    if (q.type !== '多选题' && e.pick.length > 1) return false
-    if ([...e.pick].some((l) => letters.indexOf(l) >= q.options.length)) return false
+    if (!q) return false
+    if (!isTyped(q)) {
+      if (!/^[A-H]*$/.test(e.pick) || e.pick !== [...new Set(e.pick)].sort().join('')) return false
+      if (q.type !== '多选题' && e.pick.length > 1) return false
+      if ([...e.pick].some((l) => letters.indexOf(l) >= q.options.length)) return false
+    }
+    if (selfCheck(q)) {
+      if (isExam(r) || (e.submittedAt !== null) !== (e.rating !== undefined)) return false
+    } else if (e.rating !== undefined || e.revealed) return false
     if (
       e.submittedAt !== null &&
       (!e.pick || e.submittedAt < r.started || (r.finished !== null && e.submittedAt > r.finished))

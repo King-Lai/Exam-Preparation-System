@@ -1,6 +1,36 @@
 import { z } from 'zod'
 
-export const types = ['单选题', '多选题', '判断题'] as const
+export const types = [
+  '单选题',
+  '多选题',
+  '判断题',
+  '默写题',
+  '填空题',
+  '简答题',
+  '断句题',
+  '翻译题',
+  '材料题',
+  '写作题',
+] as const
+export function isTyped(q: { type: string }) {
+  return !['单选题', '多选题', '判断题'].includes(q.type)
+}
+export function selfCheck(q: { type: string }) {
+  return isTyped(q) && !['默写题', '填空题'].includes(q.type)
+}
+export function normalize(value: string) {
+  return value
+    .normalize('NFKC')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s，。！“”‘’、《》:：,.!?；;?"'（）()]/gu, '')
+}
+export const isCorrect = (entry: { pick: string; rating?: boolean }, q: Question) => {
+  if (selfCheck(q)) return entry.rating === true
+  if (isTyped(q))
+    return !!normalize(entry.pick) && q.answer.split('|').some((v) => normalize(v) === normalize(entry.pick))
+  return entry.pick === q.answer
+}
 export const levels = ['简单', '中等', '困难'] as const
 export const letters = 'ABCDEFGH'
 const title = z.string().trim().min(1).max(60)
@@ -12,17 +42,29 @@ export const questionSchema = z
     topic: title,
     difficulty: z.enum(levels),
     text: z.string().trim().min(1).max(6000),
-    options: z.array(option).min(2).max(8),
-    answer: z
+    options: z.array(option).max(8),
+    answer: z.string().trim().min(1).max(6000),
+    code: z
       .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^[A-H]{1,8}$/)
-      .transform((value) => [...value].sort().join('')),
+      .regex(/^[HYEP]\d{3}$/)
+      .optional(),
+    source: z
+      .string()
+      .regex(/^[hyep]\d{2}$/)
+      .optional(),
+    number: z.number().int().positive().optional(),
+    form: z.enum(['考点改编', '原句复练', '回忆改编', '原创专项']).optional(),
     explanation: z.string().trim().min(1).max(6000),
   })
   .superRefine((q, ctx) => {
     const problem = (message: string) => ctx.addIssue({ code: 'custom', message })
+    if (isTyped(q)) {
+      if (q.options.length) problem('文字题的选项数组应为空')
+      return
+    }
+    if (q.options.length < 2) problem('请给出至少两个选项')
+    if (!/^[a-hA-H]{1,8}$/.test(q.answer)) problem('答案应使用选项字母')
+    q.answer = [...q.answer.toUpperCase()].sort().join('')
     if (new Set(q.options).size !== q.options.length) problem('选项不能重复')
     if (
       new Set(q.answer).size !== q.answer.length ||
@@ -88,7 +130,19 @@ export function importBank(text: string, existing: Bank[]): Bank {
       throw new Error('第 ' + (index + 1) + ' 题与第 ' + (previous + 1) + ' 题的题干重复。')
     seen.set(q.text, index)
   })
-  return { ...result.data, id: 'custom-' + crypto.randomUUID() }
+  // Imported data cannot claim the editorial provenance of the bundled exercise book.
+  const questions = result.data.questions.map(
+    ({ type, topic, difficulty, text, options, answer, explanation }) => ({
+      type,
+      topic,
+      difficulty,
+      text,
+      options,
+      answer,
+      explanation,
+    }),
+  )
+  return { ...result.data, questions, id: 'custom-' + crypto.randomUUID() }
 }
 
 export const example = {

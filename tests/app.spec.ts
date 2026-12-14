@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { pathToFileURL } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { example } from '../src/bank'
-import { restore } from '../src/model'
+import { restore, freshData } from '../src/model'
 
 const app = pathToFileURL('dist/index.html').href
 const button = (p: Page, name: string | RegExp) =>
@@ -42,6 +42,12 @@ test.beforeEach(async ({ page }) => {
   page.on('pageerror', (error) => {
     throw error
   })
+  // Exercise compatibility with existing v1 learning records and legacy subjects.
+  const legacy = freshData()
+  await page.addInitScript((backup) => {
+    if (location.protocol === 'file:' && !localStorage.getItem('zhilian:learning:v1'))
+      localStorage.setItem('zhilian:learning:v1', backup)
+  }, JSON.stringify(legacy))
   await page.goto(app)
   await expect(page.locator('h1')).toContainText('计算机基础')
 })
@@ -274,13 +280,11 @@ test('在考试窗口下载并导入 CSV，选中新增题库并完成考试', a
   const download = p.waitForEvent('download')
   await click(p, '下载 CSV')
   const file = await download
-  await p
-    .locator('input[type=file]')
-    .setInputFiles({
-      name: file.suggestedFilename(),
-      mimeType: 'text/csv',
-      buffer: await readFile(await file.path()),
-    })
+  await p.locator('input[type=file]').setInputFiles({
+    name: file.suggestedFilename(),
+    mimeType: 'text/csv',
+    buffer: await readFile(await file.path()),
+  })
   await click(p, '确认导入')
   await expect(button(p, /我的练习题库/)).toHaveAttribute('aria-pressed', 'true')
   await click(p, '开始考试')

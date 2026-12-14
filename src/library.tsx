@@ -17,6 +17,7 @@ import {
 } from './model'
 import { Empty, Segments, Select } from './ui'
 import { AnswerGrid, Badge } from './answer'
+import { isCorrect, selfCheck } from './bank'
 
 export type Inspect = { bankId: string; entry: Entry }
 type Sources = { d: Data; log: Activity }
@@ -56,7 +57,13 @@ export function Collection({ d, log, wrong, open, begin, practice }: CollectionP
             key,
             q,
             index,
-            entry: { index, pick: last?.pick ?? '', submittedAt: last?.at ?? null, marked: false },
+            entry: {
+              index,
+              pick: last?.pick ?? '',
+              rating: last?.rating,
+              submittedAt: last?.at ?? null,
+              marked: false,
+            },
           },
         ]
       })
@@ -280,9 +287,7 @@ export function Report({ r, d, startOver, inspect, back, backLabel }: ReportProp
   const bank = getBank(d, r.bankId)
   const s = summary(r, bank)
   const exam = isExam(r)
-  const redo = r.entries
-    .filter((e) => e.pick && e.pick !== bank.questions[e.index].answer)
-    .map((e) => e.index)
+  const redo = r.entries.filter((e) => e.pick && !isCorrect(e, bank.questions[e.index])).map((e) => e.index)
   return (
     <main className="centered page report">
       <div className="page-header">
@@ -300,6 +305,9 @@ export function Report({ r, d, startOver, inspect, back, backLabel }: ReportProp
           <Clock3 size={15} />
           {dateFormat.format(r.finished!)}　用时 {timeLabel(Math.floor(r.elapsed / 1000))}
         </span>
+        {r.entries.some((e) => selfCheck(bank.questions[e.index])) && (
+          <p className="quiet">主观题按自评计入统计，已掌握计正确，需复习计错误。</p>
+        )}
         <div className="report-stats">
           <div>
             <b className="green">

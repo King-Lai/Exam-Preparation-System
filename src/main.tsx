@@ -24,7 +24,7 @@ import {
 import { AnswerCard, QuestionReview, StudyTools, WorkArea } from './answer'
 import {
   activity,
-  allBanks,
+  studyBanks,
   closePractice,
   editCurrent,
   getBank,
@@ -49,9 +49,13 @@ import { Dialog, Tool } from './ui'
 import avatar from './assets/avatar.png'
 import mark from './assets/mark.png'
 import './style.css'
+import { isTyped, selfCheck } from './bank'
+import { StudyBook } from './book'
+import './book.css'
 
 const navigation = [
   ['刷题练习', BookOpenCheck],
+  ['四科题册', FileText],
   ['模拟考试', ClipboardList],
   ['错题本', BookMarked],
   ['我的收藏', Star],
@@ -271,8 +275,12 @@ function App() {
   }
   function confirm() {
     if (exam || item.submittedAt !== null) return
-    if (!item.pick) {
-      setMessage('请先选择答案')
+    if (!item.pick.trim()) {
+      setMessage(isTyped(q) ? '请先写下答案或思路' : '请先选择答案')
+      return
+    }
+    if (selfCheck(q)) {
+      mutate((v) => editCurrent(v, (e) => ({ ...e, revealed: true })))
       return
     }
     mutate((v) => submitPractice(v))
@@ -331,7 +339,7 @@ function App() {
   }
   const pause = () => modal('练习已暂停')
   const card = { bank, r, remaining: seconds, pause, jump, end }
-  const selected = r.entries.filter((e) => (exam ? e.pick : e.submittedAt !== null)).length
+  const selected = r.entries.filter((e) => (exam ? e.pick.trim() : e.submittedAt !== null)).length
   const missed = r.entries.length - selected
   const marked = r.entries.filter((e) => e.marked).length
   const completed =
@@ -412,6 +420,8 @@ function App() {
           </div>
           <div className="study-layout">
             <WorkArea
+              write={(s) => mutate((v) => editCurrent(v, (e) => ({ ...e, pick: s })))}
+              rate={(rating) => mutate((v) => submitPractice(editCurrent(v, (e) => ({ ...e, rating }))))}
               {...card}
               {...tools}
               choose={choose}
@@ -443,12 +453,14 @@ function App() {
             else setup()
           }}
         />
+      ) : active === '四科题册' ? (
+        <StudyBook log={log} initial={bank.id} begin={begin} now={now} />
       ) : active === '模拟考试' ? (
         <ExamIntro>
           <Setup
             key={examBank}
             exam
-            banks={allBanks(d)}
+            banks={studyBanks(d)}
             initial={examBank || bank.id}
             onStart={begin}
             onImport={() => openImport('exam')}
@@ -488,7 +500,7 @@ function App() {
         >
           {layer === '练习设置' && (
             <Setup
-              banks={allBanks(d)}
+              banks={studyBanks(d)}
               initial={setupBank}
               previous={d.practice}
               onStart={begin}

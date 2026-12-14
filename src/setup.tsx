@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowRight, BookOpen, Clock3, FilePlus2, ListChecks, Play, ShieldCheck } from 'lucide-react'
-import { types, type Bank } from './bank'
+import { types, selfCheck, type Bank } from './bank'
 import { continuation, draw, pool, start, type Mode, type Round } from './model'
 import { BankChoice, NumberField, Segments, Select } from './ui'
 
@@ -28,10 +28,11 @@ export function Setup({ banks, initial, exam = false, onStart, onImport, previou
   const [count, setCount] = useState(defaults?.count ?? 20)
   const [duration, setDuration] = useState(30)
   const bank = banks.find((b) => b.id === selected)!
-  const topics = [...new Set(bank.questions.map((q) => q.topic))]
-  const indices = pool(bank, topic, type)
+  const eligible = (i: number) => !exam || !selfCheck(bank.questions[i])
+  const topics = [...new Set(bank.questions.filter((_, i) => eligible(i)).map((q) => q.topic))]
+  const indices = pool(bank, topic, type).filter(eligible)
   const available = indices.length
-  const options = types.filter((t) => pool(bank, topic, t).length)
+  const options = types.filter((t) => pool(bank, topic, t).some(eligible))
   const size = Math.min(available, count)
   const [position, setPosition] = useState(defaults?.position ?? 0)
   const [confirm, setConfirm] = useState(false)
@@ -165,7 +166,7 @@ export function Setup({ banks, initial, exam = false, onStart, onImport, previou
       {exam && (
         <div className="rules">
           <ListChecks size={17} />
-          随机组卷 · 满分 100 分 · 多选题全对得分
+          限时自测 · 仅自动判分题 · 折算百分制
         </div>
       )}
       <button disabled={!size} className="primary wide-button" onClick={submit}>

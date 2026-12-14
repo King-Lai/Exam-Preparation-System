@@ -18,7 +18,8 @@ import {
   Timer,
   X,
 } from 'lucide-react'
-import { letters, type Bank, type Question } from './bank'
+import { letters, isTyped, selfCheck, isCorrect, type Bank, type Question } from './bank'
+import { sources, yearOf } from './gd/source'
 import { isExam, statusOf, summary, timeLabel, type Entry, type Round, type Status } from './model'
 import { Tool } from './ui'
 
@@ -46,6 +47,8 @@ export function QuestionView({
   review,
   exam,
   onPick,
+  write,
+  rate,
 }: {
   q: Question
   item: Entry
@@ -53,42 +56,110 @@ export function QuestionView({
   review: boolean
   exam: boolean
   onPick?: (l: string) => void
+  write?: (s: string) => void
+  rate?: (v: boolean) => void
 }) {
   const multiple = q.type === '多选题'
+  const subjective = selfCheck(q)
+  const typed = isTyped(q)
+  const reveal = review || !!item.revealed
+  const reference = sources[q.source ?? '']
+  const long = subjective || q.text.length > 78
+  const correct = isCorrect(item, q)
+  const ratingRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (item.revealed && !review) {
+      ratingRef.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' })
+    }
+  }, [item.index, item.revealed, review])
   return (
     <>
-      <h2 className="question-text" id="question-text">
+      {q.code && (
+        <div className="provenance">
+          <b>{q.code}</b>
+          {q.source && (
+            <span>
+              {yearOf(q.source)} 年 · 第 {q.number} 题
+            </span>
+          )}
+          <span>{q.form}</span>
+          {reveal && !exam && reference && (
+            <a href={reference.url} target="_blank" rel="noopener noreferrer">
+              核对出处 ↗
+            </a>
+          )}
+        </div>
+      )}
+      <h2 className={'question-text' + (long ? ' long-stem' : '')} id="question-text">
         {index !== undefined && <span className="question-index">{index + 1}.</span>}
         {q.text}
       </h2>
-      <div className="options" role="group" aria-labelledby="question-text">
-        {q.options.map((option, i) => {
-          const l = letters[i]
-          const chosen = item.pick.includes(l)
-          const correct = q.answer.includes(l)
-          const state = review ? (correct ? 'right' : chosen ? 'wrong' : '') : chosen ? 'chosen' : ''
-          const EndIcon = state === 'wrong' ? X : Check
-          return (
-            <button
-              key={l}
-              type="button"
-              className={'option ' + state}
-              aria-pressed={chosen}
-              disabled={review}
-              onClick={() => onPick?.(l)}
-            >
-              <span className={'option-letter' + (multiple ? ' multiple' : '')}>{l}</span>
-              <span>{option}</span>
-              {state && <EndIcon className="result-symbol" size={20} />}
-            </button>
-          )
-        })}
-      </div>
-      {review && !exam && (
+      {typed ? (
+        <div className="typed-answer">
+          {!reveal ? (
+            <>
+              <textarea
+                aria-label="我的作答"
+                placeholder={subjective ? '写下你的答案…' : '填写答案…'}
+                rows={q.type === '写作题' ? 10 : subjective ? 6 : 2}
+                value={item.pick}
+                maxLength={6000}
+                onChange={(e) => write?.(e.target.value)}
+              />
+              <small>
+                {subjective ? '对照要点自评' : '自动核对'} ·{' '}
+                {q.type === '写作题' && q.code?.startsWith('E')
+                  ? item.pick.trim().split(/\s+/).filter(Boolean).length + ' 词'
+                  : item.pick.length + ' 字'}
+              </small>
+            </>
+          ) : (
+            <>
+              <h3>我的作答</h3>
+              <p>{item.pick || '未作答'}</p>
+            </>
+          )}
+        </div>
+      ) : (
+        <div className="options" role="group" aria-labelledby="question-text">
+          {q.options.map((option, i) => {
+            const l = letters[i]
+            const chosen = item.pick.includes(l)
+            const correct = q.answer.includes(l)
+            const state = review ? (correct ? 'right' : chosen ? 'wrong' : '') : chosen ? 'chosen' : ''
+            const EndIcon = state === 'wrong' ? X : Check
+            return (
+              <button
+                key={l}
+                type="button"
+                className={'option ' + state}
+                aria-pressed={chosen}
+                disabled={review}
+                onClick={() => onPick?.(l)}
+              >
+                <span className={'option-letter' + (multiple ? ' multiple' : '')}>{l}</span>
+                <span>{option}</span>
+                {state && <EndIcon className="result-symbol" size={20} />}
+              </button>
+            )
+          })}
+        </div>
+      )}
+      {reveal && !exam && (
         <div className="explanation" role="status">
           <div className="scoreline">
-            {item.pick ? (
-              q.answer === item.pick ? (
+            {subjective ? (
+              <strong className={item.rating ? 'green' : item.rating === false ? 'red' : ''}>
+                {item.rating === true
+                  ? '自评已掌握'
+                  : item.rating === false
+                    ? '自评需复习'
+                    : item.pick
+                      ? '待自评'
+                      : '未作答'}
+              </strong>
+            ) : item.pick ? (
+              correct ? (
                 <strong className="green">
                   <CircleCheck size={18} />
                   回答正确
@@ -102,21 +173,44 @@ export function QuestionView({
             ) : (
               <strong>未作答</strong>
             )}
-            <span>
-              正确答案 <b className="green">{q.answer.split('').join('、')}</b>
-            </span>
-            {item.pick && (
+            {!subjective && (
+              <span>
+                正确答案{' '}
+                <b className="green">
+                  {typed ? q.answer.split('|').join(' 或 ') : q.answer.split('').join('、')}
+                </b>
+              </span>
+            )}
+            {!typed && item.pick && (
               <span>
                 你的答案{' '}
                 <b className={q.answer === item.pick ? 'green' : 'red'}>{item.pick.split('').join('、')}</b>
               </span>
             )}
           </div>
+          {subjective && (
+            <div className="reference">
+              <h3>参考答案</h3>
+              <p>{q.answer}</p>
+            </div>
+          )}
           <h3>
             <Lightbulb size={18} />
             答案解析
           </h3>
           <p>{q.explanation}</p>
+          {subjective && !review && rate && (
+            <div className="rating" ref={ratingRef}>
+              <button className="secondary" onClick={() => rate(false)}>
+                <CircleX size={17} />
+                需复习
+              </button>
+              <button className="primary" onClick={() => rate(true)}>
+                <Check size={18} />
+                已掌握
+              </button>
+            </div>
+          )}
         </div>
       )}
     </>
@@ -138,6 +232,8 @@ export function StudyTools({ starred, noted, star, note }: StudyToolsProps) {
 }
 
 type AnswerProps = StudyToolsProps & {
+  write: (s: string) => void
+  rate: (v: boolean) => void
   bank: Bank
   r: Round
   remaining: number
@@ -150,6 +246,8 @@ type AnswerProps = StudyToolsProps & {
   pause: () => void
 }
 export function WorkArea({
+  write,
+  rate,
   bank,
   r,
   remaining,
@@ -204,16 +302,25 @@ export function WorkArea({
           <StudyTools {...tools} />
         )}
       </div>
-      <QuestionView q={q} index={r.current} item={item} review={graded} exam={exam} onPick={choose} />
+      <QuestionView
+        q={q}
+        index={r.current}
+        item={item}
+        review={graded}
+        exam={exam}
+        onPick={choose}
+        write={write}
+        rate={rate}
+      />
       <div className="navigation" ref={buttonRef}>
         <button className="secondary prev" disabled={r.current === 0} onClick={() => jump(r.current - 1)}>
           <ChevronLeft size={18} />
           上一题
         </button>
-        {!exam && !graded && (
-          <button className="primary submit" aria-disabled={!item.pick} onClick={confirm}>
+        {!exam && !graded && !item.revealed && (
+          <button className="primary submit" aria-disabled={!item.pick.trim()} onClick={confirm}>
             <Check size={19} />
-            提交答案
+            {selfCheck(q) ? '对照答案' : '提交答案'}
           </button>
         )}
         {exam && (

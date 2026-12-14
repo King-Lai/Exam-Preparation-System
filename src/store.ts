@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { freshData, handIn, restore, type Data } from './model'
+import { courses } from './gd'
 
 const key = 'zhilian:learning:v1'
 let raw: string | null = null
@@ -9,9 +10,9 @@ let damaged = false
 
 try {
   raw = localStorage.getItem(key)
-  data = raw === null ? freshData() : restore(raw)
+  data = raw === null ? freshData(courses[0]) : restore(raw)
 } catch {
-  data = freshData()
+  data = freshData(courses[0])
   damaged = raw !== null
   warning = damaged
     ? '本机已有存档无法读取，已保留原文件。当前练习仅临时保存。'
